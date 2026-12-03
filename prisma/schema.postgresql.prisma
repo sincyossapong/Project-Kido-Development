@@ -1,0 +1,166 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+// Cloud PostgreSQL schema used automatically during Vercel / cloud deployments
+// (e.g., Neon Free Postgres or Supabase). Keep models synced with prisma/schema.prisma.
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Family {
+  id            String   @id @default(cuid())
+  name          String
+  parentPinHash String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  children    Child[]
+  activities  Activity[]
+  rewards     Reward[]
+  redemptions RewardRedemption[]
+}
+
+model Child {
+  id           String   @id @default(cuid())
+  familyId     String
+  name         String
+  avatarKey    String   @default("fox")
+  grade        Int      // MVP: Grades 1-6 (validated via Zod)
+  tokenBalance Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  family       Family                   @relation(fields: [familyId], references: [id], onDelete: Cascade)
+  progress     ChildKnowledgeProgress[]
+  activities   Activity[]
+  redemptions  RewardRedemption[]
+  transactions TokenTransaction[]
+
+  @@index([familyId])
+}
+
+model KnowledgeSubject {
+  id         String @id @default(cuid())
+  slug       String @unique // "math", "science", "english", "life-skills"
+  name       String
+  icon       String
+  colorToken String // CSS token key e.g. "subject-math"
+  maxLevel   Int    @default(6) // MVP: 6 (Grade 1-6); scalable to 20+ (e.g., Calculus)
+  sortOrder  Int    @default(0)
+
+  levels     KnowledgeLevelDef[]
+  progress   ChildKnowledgeProgress[]
+  activities Activity[]
+}
+
+model KnowledgeLevelDef {
+  id          String @id @default(cuid())
+  subjectId   String
+  level       Int    // 1..6 in MVP; extensible to 20+
+  gradeHint   Int    // Suggested school grade (1..6 in MVP)
+  title       String // e.g., "Addition & Subtraction"
+  description String // e.g., "Add and subtract numbers up to 20"
+  xpRequired  Int    // Cumulative XP threshold to unlock this level
+
+  subject KnowledgeSubject @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+
+  @@unique([subjectId, level])
+  @@index([subjectId, xpRequired])
+}
+
+model ChildKnowledgeProgress {
+  id           String   @id @default(cuid())
+  childId      String
+  subjectId    String
+  currentXp    Int      @default(0)
+  currentLevel Int      @default(1)
+  updatedAt    DateTime @updatedAt
+
+  child   Child            @relation(fields: [childId], references: [id], onDelete: Cascade)
+  subject KnowledgeSubject @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+
+  @@unique([childId, subjectId])
+}
+
+model Activity {
+  id             String    @id @default(cuid())
+  familyId       String
+  childId        String
+  type           String    // "EXAM" | "HOMEWORK" | "CHALLENGE" (extensible registry)
+  title          String
+  description    String?
+  subjectId      String?
+  tokenReward    Int
+  xpReward       Int       @default(25)
+  status         String    @default("ASSIGNED") // "ASSIGNED" | "SUBMITTED" | "APPROVED"
+  dueDate        DateTime?
+  submissionNote String?
+  scoreLabel     String?   // e.g., "18/20" or "95%" for Exams
+  submittedAt    DateTime?
+  approvedAt     DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  family  Family            @relation(fields: [familyId], references: [id], onDelete: Cascade)
+  child   Child             @relation(fields: [childId], references: [id], onDelete: Cascade)
+  subject KnowledgeSubject? @relation(fields: [subjectId], references: [id], onDelete: SetNull)
+
+  @@index([familyId, status])
+  @@index([childId, status])
+}
+
+model Reward {
+  id          String   @id @default(cuid())
+  familyId    String
+  title       String
+  description String?
+  icon        String   @default("gift")
+  tokenCost   Int
+  stock       Int?     // null = unlimited
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  family      Family             @relation(fields: [familyId], references: [id], onDelete: Cascade)
+  redemptions RewardRedemption[]
+
+  @@index([familyId, isActive])
+}
+
+model RewardRedemption {
+  id                  String    @id @default(cuid())
+  familyId            String
+  childId             String
+  rewardId            String?
+  rewardTitleSnapshot String
+  rewardIconSnapshot  String    @default("gift")
+  tokenCostSnapshot   Int
+  status              String    @default("PENDING") // "PENDING" | "APPROVED" | "REJECTED"
+  parentNote          String?
+  requestedAt         DateTime  @default(now())
+  reviewedAt          DateTime?
+
+  family Family  @relation(fields: [familyId], references: [id], onDelete: Cascade)
+  child  Child   @relation(fields: [childId], references: [id], onDelete: Cascade)
+  reward Reward? @relation(fields: [rewardId], references: [id], onDelete: SetNull)
+
+  @@index([familyId, status])
+  @@index([childId, status])
+}
+
+model TokenTransaction {
+  id           String   @id @default(cuid())
+  childId      String
+  amount       Int      // positive = earn/refund, negative = spend
+  balanceAfter Int
+  reasonType   String   // "ACTIVITY_REWARD" | "REWARD_PURCHASE" | "REWARD_REFUND" | "PARENT_ADJUSTMENT"
+  referenceId  String?
+  note         String
+  createdAt    DateTime @default(now())
+
+  child Child @relation(fields: [childId], references: [id], onDelete: Cascade)
+
+  @@index([childId, createdAt])
+}
