@@ -1,43 +1,43 @@
 import { execSync } from "child_process";
+import fs from "fs";
+import path from "path";
 
 const dbUrl =
   process.env.DATABASE_URL ||
   process.env.POSTGRES_PRISMA_URL ||
   process.env.POSTGRES_URL;
 
-if (!dbUrl) {
-  console.error(
-    [
-      "",
-      "❌ Missing DATABASE_URL for cloud deployment.",
-      "👉 In Vercel: open your project → Storage → Create Database → Neon (Free Postgres),",
-      "   or add a free Neon / Supabase PostgreSQL connection string as DATABASE_URL.",
-      "",
-    ].join("\n")
-  );
-  process.exit(1);
-}
-
 const isPostgres =
-  dbUrl.startsWith("postgres://") || dbUrl.startsWith("postgresql://");
+  Boolean(dbUrl) &&
+  (dbUrl.startsWith("postgres://") || dbUrl.startsWith("postgresql://"));
 
-const env = { ...process.env, DATABASE_URL: dbUrl };
-
-function run(cmd) {
+function run(cmd, env) {
   console.log(`\n▶ ${cmd}`);
   execSync(cmd, { stdio: "inherit", env });
 }
 
 if (isPostgres) {
-  run("npx prisma generate --schema=prisma/schema.postgresql.prisma");
+  console.log("🚀 Cloud PostgreSQL detected — building in persistent Postgres mode.");
+  const env = { ...process.env, DATABASE_URL: dbUrl };
+  run("npx prisma generate --schema=prisma/schema.postgresql.prisma", env);
   run(
-    "npx prisma db push --schema=prisma/schema.postgresql.prisma --accept-data-loss"
+    "npx prisma db push --schema=prisma/schema.postgresql.prisma --accept-data-loss",
+    env
   );
-  run("npx tsx prisma/seed.ts");
+  run("npx tsx prisma/seed.ts", env);
+  run("npx next build", env);
 } else {
-  run("npx prisma generate");
-  run("npx prisma db push --accept-data-loss");
-  run("npx tsx prisma/seed.ts");
+  console.log(
+    "✨ No Postgres DATABASE_URL set — building in Zero-Config Free Demo Mode (pre-seeded SQLite)."
+  );
+  const demoDbPath = path.resolve(process.cwd(), "prisma", "demo.db");
+  if (fs.existsSync(demoDbPath)) {
+    fs.unlinkSync(demoDbPath);
+  }
+  const demoUrl = `file:${demoDbPath}`;
+  const env = { ...process.env, DATABASE_URL: demoUrl };
+  run("npx prisma generate", env);
+  run("npx prisma db push --accept-data-loss", env);
+  run("npx tsx prisma/seed.ts", env);
+  run("npx next build", env);
 }
-
-run("npx next build");
